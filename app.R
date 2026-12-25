@@ -1,7 +1,13 @@
 library(shiny)
+library(bslib)
 library(tidyverse)
 library(haven)
 library(plotly)
+
+# ---------- Colours used in every chart ----------
+voter_colour  <- "#c0392b"                       # voters (ESS)
+expert_colour <- "#5b6770"                       # experts (CHES)
+text_colour   <- "#2b2f33"
 
 # ---------- Data preparation (runs once at startup) ----------
 # Rescale a variable from its original range (lo-hi) to 0-10
@@ -57,7 +63,17 @@ ches_nl <- ches %>%
   filter(country == 10) %>%                      # Netherlands = 10
   select(ches_id = party_id, econ_expert = lrecon, cult_expert = galtan)
 
-party_info <- party_map %>% left_join(ches_nl, by = "ches_id")
+party_info <- party_map %>%
+  left_join(ches_nl, by = "ches_id") %>%
+  # Side of the circle where the party name is written, so names do not overlap
+  mutate(label_side = case_when(
+    short %in% c("GL", "BBB", "CDA", "PvdA", "Volt") ~ "middle left",
+    short %in% c("PvdD", "CU", "VVD", "PVV")         ~ "middle right",
+    short %in% c("D66", "FvD")                       ~ "bottom center",
+    TRUE                                              ~ "top center"),
+    expert_side = case_when(short == "PvdA"              ~ "bottom right",
+                            short %in% c("PvdD", "SP") ~ "bottom center",
+                            TRUE                       ~ "top center"))
 
 # Weighted standard deviation (how spread out opinions are)
 wsd <- function(x, w) {
@@ -155,46 +171,148 @@ province_stats <- nl %>%
          label = paste0(province, " (n = ", n, ")"),
          label = fct_reorder(label, index))
 
+# ---------- Province map ----------
+# Borders: CBS / PDOK 2023, simplified by cartomap (see README)
+province_geo <- jsonlite::fromJSON("geo/provincie_2023.geojson",
+                                   simplifyVector = FALSE)$features
+
+# One province -> data frame of border points. A province can have several
+# rings (islands, inner water); an NA row between rings lifts the pen.
+province_shape <- function(feature) {
+  g <- feature$geometry
+  polygons <- if (g$type == "Polygon") list(g$coordinates) else g$coordinates
+  rings <- map(list_flatten(polygons), function(ring) {
+    tibble(lon = map_dbl(ring, 1), lat = map_dbl(ring, 2))
+  })
+  biggest <- rings[[which.max(map_dbl(rings, nrow))]]
+  list(border = bind_rows(map(rings, ~ add_row(.x, lon = NA, lat = NA))),
+       label_lon = mean(range(biggest$lon)),
+       label_lat = mean(range(biggest$lat)))
+}
+province_shapes <- map(province_geo, province_shape)
+# PV21 is named in Frisian in the CBS file; the ESS calls it Friesland
+names(province_shapes) <- map_chr(province_geo, ~ if (.x$properties$statcode == "PV21")
+  "Friesland" else .x$properties$statnaam)
+# Move three labels away from the dashed borders
+label_spots <- list(Groningen = c(6.69, 53.30), Flevoland = c(5.44, 52.40),
+                    Zeeland = c(3.80, 51.49))
+for (name in names(label_spots)) {
+  province_shapes[[name]]$label_lon <- label_spots[[name]][1]
+  province_shapes[[name]]$label_lat <- label_spots[[name]][2]
+}
+stopifnot(setequal(names(province_shapes), province_stats$province))
+
+small_n <- 60                                    # fewer respondents = dashed border
+map_colours <- c("#fee5d9", "#ef6548")           # light = low, dark = high
+
+province_map <- function() {
+  d <- province_stats %>%
+    mutate(small = n < small_n,
+           fill  = scales::col_numeric(map_colours, range(index))(index),
+           lon   = map_dbl(province, ~ province_shapes[[.x]]$label_lon),
+           lat   = map_dbl(province, ~ province_shapes[[.x]]$label_lat),
+           hover = sprintf("<b>%s</b><br>Index: %.2f<br>95%% CI: %.2f-%.2f<br>Respondents: %d%s",
+                           province, index, lo, hi, n,
+                           ifelse(small, "<br>Few respondents: read with care", ""))) %>%
+    arrange(small)                               # dashed borders are drawn on top
+
+  p <- plot_ly()
+  for (i in seq_len(nrow(d))) {
+    b <- province_shapes[[d$province[i]]]$border
+    p <- p %>% add_trace(
+      x = b$lon, y = b$lat, type = "scatter", mode = "lines",
+      fill = "toself", fillcolor = d$fill[i], hoveron = "fills",
+      line = list(color = if (d$small[i]) expert_colour else "#ffffff",
+                  width = 1.5, dash = if (d$small[i]) "dash" else "solid"),
+      text = d$hover[i], hoverinfo = "text", showlegend = FALSE)
+  }
+  # Province names are annotations, not points: points would catch the mouse
+  # and hide the information box of the province below them.
+  names_on_map <- pmap(list(d$lon, d$lat, d$province), function(lon, lat, province) {
+    list(x = lon, y = lat, text = province, showarrow = FALSE,
+         font = list(size = 11, color = text_colour))
+  })
+  p %>%
+    # Two invisible points in the sea, only there to draw the colour bar
+    add_trace(x = c(3.4, 3.4), y = c(53.5, 53.5), type = "scatter", mode = "markers",
+              marker = list(size = 1, opacity = 0, color = range(d$index), showscale = TRUE,
+                            colorscale = list(list(0, map_colours[1]), list(1, map_colours[2])),
+                            colorbar = list(title = list(text = "Polarization index", side = "top"),
+                                            orientation = "h", x = 0.5, y = -0.02, yanchor = "top",
+                                            len = 0.4, thickness = 12, outlinewidth = 0)),
+              hoverinfo = "skip", showlegend = FALSE) %>%
+    layout(xaxis = list(visible = FALSE, fixedrange = TRUE),
+           # 1 degree of latitude is longer than 1 degree of longitude at 52 N
+           yaxis = list(visible = FALSE, fixedrange = TRUE,
+                        scaleanchor = "x", scaleratio = 1 / cos(52.2 * pi / 180)),
+           annotations = names_on_map,
+           hoverlabel = list(align = "left", bgcolor = "#ffffff",
+                             font = list(color = text_colour)),
+           margin = list(l = 0, r = 0, t = 10, b = 60)) %>%
+    config(displayModeBar = FALSE)
+}
+
 # ---------- User interface ----------
-ui <- fluidPage(
-  titlePanel("Polder Compass: political polarization in the Netherlands"),
-  sidebarLayout(
-    sidebarPanel(
-      width = 3,
-      selectInput("edu", "Education level", c("All", "Low", "Medium", "High")),
-      helpText("Low = lower secondary or less; Medium = upper secondary / vocational; High = bachelor or higher"),
-      selectInput("age", "Age group", c("All", levels(nl$age_group))),
-      selectInput("sex", "Gender", c("All", "Male", "Female")),
-      sliderInput("min_n", "Minimum voters per party", 10, 60, 25, step = 5),
-      checkboxInput("show_expert", "Show expert positions (CHES)", TRUE),
-      hr(),
-      uiOutput("stats")
+ui <- page_sidebar(
+  title = "Polder Compass: political polarization in the Netherlands",
+  window_title = "Polder Compass",
+  theme = bs_theme(version = 5, primary = voter_colour, fg = text_colour, bg = "#ffffff") %>%
+    bs_add_rules(".bslib-page-title { white-space: normal; }"),  # long title wraps on phones
+  fillable = FALSE,
+  sidebar = sidebar(
+    width = 300,
+    selectInput("edu", "Education level", c("All", "Low", "Medium", "High")),
+    helpText("Low = lower secondary or less; Medium = upper secondary / vocational; High = bachelor or higher"),
+    selectInput("age", "Age group", c("All", levels(nl$age_group))),
+    selectInput("sex", "Gender", c("All", "Male", "Female")),
+    sliderInput("min_n", "Minimum voters per party", 10, 60, 25, step = 5),
+    checkboxInput("show_expert", "Show expert positions (CHES)", TRUE),
+    uiOutput("stats")
+  ),
+  navset_card_underline(
+    nav_panel("Compass",
+      plotlyOutput("compass", height = "620px"),
+      helpText("Circles = average position of each party's voters (ESS Round 11); ",
+               "a bigger circle means more voters in the sample. ",
+               "Triangles = expert placement of the party (CHES 2024).")
     ),
-    mainPanel(
-      width = 9,
-      tabsetPanel(
-        tabPanel("Compass",
-          plotlyOutput("compass", height = "620px"),
-          helpText("Red dots = average position of each party's voters (ESS Round 11). ",
-                   "Triangles = expert placement of the party (CHES 2024).")
-        ),
-        tabPanel("Group differences",
-          plotOutput("groups_plot", height = "480px"),
-          helpText("Dot = polarization index of the group, line = 95% confidence interval ",
-                   "(1,000 bootstrap samples). Dashed line = all Dutch respondents."),
-          h4("Are the differences bigger than chance?"),
-          tableOutput("diff_table"),
-          helpText("A difference is significant when its 95% CI does not include 0.")
-        ),
-        tabPanel("Provinces",
-          plotOutput("province_plot", height = "520px"),
-          helpText("All respondents per province (filters are not applied here). ",
-                   "Provinces with few respondents have wide intervals, so read the ranking with care.")
-        )
-      )
+    nav_panel("Group differences",
+      plotOutput("groups_plot", height = "460px"),
+      helpText("Dot = polarization index of the group, line = 95% confidence interval ",
+               "(1,000 bootstrap samples). Dashed line = all Dutch respondents."),
+      h5("Are the differences bigger than chance?"),
+      tableOutput("diff_table"),
+      helpText("A difference is significant when its 95% CI does not include 0.")
+    ),
+    nav_panel("Provinces",
+      plotlyOutput("province_map", height = "600px"),
+      helpText("Darker = more polarized. A dashed border means fewer than ", small_n,
+               " respondents: the value is uncertain. Move the mouse over a province for details."),
+      plotOutput("province_plot", height = "480px"),
+      helpText("All respondents per province (filters are not applied here). ",
+               "Provinces with few respondents have wide intervals, so read the ranking with care.")
     )
   )
 )
+
+# Shared look of the two interval charts
+theme_app <- function() {
+  theme_minimal(base_size = 14) +
+    theme(text = element_text(colour = text_colour),
+          panel.grid.minor = element_blank(),
+          panel.grid.major.y = element_blank(),
+          strip.text.y = element_text(angle = 0, face = "bold", hjust = 0))
+}
+
+# One block of numbers in the sidebar: a big index with small lines below it
+stats_block <- function(title, index, ci, ...) {
+  div(class = "border-top pt-3 mt-2",
+      div(class = "fw-bold", title),
+      div(span(class = "fs-2 fw-bold text-primary", index),
+          span(class = "text-muted", " polarization index")),
+      div(class = "small text-muted", str_remove_all(ci, "[()]")),
+      div(class = "small mt-2", ...))
+}
 
 # ---------- Server ----------
 server <- function(input, output, session) {
@@ -230,22 +348,21 @@ server <- function(input, output, session) {
     # Dalton index for the parties on the compass that have an expert position
     pm <- party_means() %>% filter(!is.na(econ_expert))
     tagList(
-      h4("Selected group"),
-      p(strong("Respondents: "), s$n),
-      p(strong("Polarization index: "), fmt(s$index), ci_text(b)),
-      p("Economic spread: ", fmt(s$econ)),
-      p("Cultural spread: ", fmt(s$cult)),
-      if (s$n < 30) p(style = "color:#b00;", "Fewer than 30 respondents: interpret with caution."),
-      p(strong("Dalton index (0-10), ", nrow(pm), " parties:")),
-      p(paste0("Experts: economic ", fmt(dalton(pm$econ_expert, pm$share)),
-               ", cultural ", fmt(dalton(pm$cult_expert, pm$share)))),
-      p(paste0("Voters: economic ", fmt(dalton(pm$econ, pm$share)),
-               ", cultural ", fmt(dalton(pm$cult, pm$share)))),
-      hr(),
-      h4("All Dutch respondents"),
-      p(strong("Polarization index: "), fmt(baseline$index), ci_text(baseline_boot)),
-      p("Economic spread: ", fmt(baseline$econ)),
-      p("Cultural spread: ", fmt(baseline$cult))
+      stats_block("Selected group", fmt(s$index), ci_text(b),
+        div("Respondents: ", s$n),
+        div("Economic spread: ", fmt(s$econ)),
+        div("Cultural spread: ", fmt(s$cult)),
+        if (s$n < 30) div(class = "text-danger", "Fewer than 30 respondents: interpret with caution.")),
+      div(class = "border-top pt-3 mt-3 small",
+        div(class = "fw-bold", "Dalton index (0-10), ", nrow(pm), " parties"),
+        div(paste0("Experts: economic ", fmt(dalton(pm$econ_expert, pm$share)),
+                   ", cultural ", fmt(dalton(pm$cult_expert, pm$share)))),
+        div(paste0("Voters: economic ", fmt(dalton(pm$econ, pm$share)),
+                   ", cultural ", fmt(dalton(pm$cult, pm$share))))),
+      div(class = "mt-3",
+        stats_block("All Dutch respondents", fmt(baseline$index), ci_text(baseline_boot),
+          div("Economic spread: ", fmt(baseline$econ)),
+          div("Cultural spread: ", fmt(baseline$cult))))
     )
   })
 
@@ -253,54 +370,76 @@ server <- function(input, output, session) {
     pm <- party_means()
     validate(need(nrow(pm) > 0, "Not enough respondents for this selection."))
 
-    p <- ggplot() +
-      geom_hline(yintercept = 5, colour = "grey80") +
-      geom_vline(xintercept = 5, colour = "grey80")
-
+    p <- plot_ly()
     if (input$show_expert) {
       ex <- pm %>% filter(!is.na(econ_expert))
-      p <- p + geom_point(data = ex,
-                          aes(econ_expert, cult_expert,
-                              text = paste0(short, " (expert)")),
-                          shape = 17, size = 3, colour = "grey30")
+      p <- p %>% add_trace(
+        data = ex, x = ~econ_expert, y = ~cult_expert, name = "Experts",
+        type = "scatter", mode = "markers+text",
+        text = ~short, textposition = ~expert_side,
+        textfont = list(size = 11, color = expert_colour),
+        marker = list(symbol = "triangle-up", size = 11, color = expert_colour),
+        hovertext = ~sprintf("<b>%s</b> (experts)<br>Economic: %.1f<br>Cultural: %.1f",
+                             short, econ_expert, cult_expert),
+        hoverinfo = "text")
     }
+    p <- p %>% add_trace(
+      data = pm, x = ~econ, y = ~cult, name = "Voters",
+      type = "scatter", mode = "markers+text",
+      text = ~short, textposition = ~label_side,
+      textfont = list(size = 12, color = text_colour),
+      marker = list(size = ~8 + 1.1 * sqrt(n), sizemode = "diameter",
+                    color = voter_colour, opacity = 0.8,
+                    line = list(color = "#ffffff", width = 1.5)),
+      hovertext = ~sprintf("<b>%s</b> (voters)<br>Economic: %.1f<br>Cultural: %.1f<br>Voters in sample: %d",
+                           short, econ, cult, n),
+      hoverinfo = "text")
 
-    p <- p +
-      geom_point(data = pm,
-                 aes(econ, cult, size = n,
-                     text = paste0(short, "<br>voters in sample: ", n)),
-                 colour = "#d62728") +
-      geom_text(data = pm, aes(econ, cult, label = short),
-                vjust = -1.2, size = 3) +
-      scale_size_continuous(range = c(3, 9)) +
-      coord_cartesian(xlim = c(0, 10), ylim = c(0, 10)) +
-      labs(x = "Economic: Left (0) - Right (10)",
-           y = "Cultural: GAL (0) - TAN (10)") +
-      theme_minimal() +
-      theme(legend.position = "none")
-
-    ggplotly(p, tooltip = "text")
+    axis <- function(title) list(title = title, range = c(-0.2, 10.4), dtick = 2.5,
+                                 zeroline = FALSE, gridcolor = "#eef0f2")
+    middle <- function(...) list(type = "line", layer = "below",
+                                 line = list(color = "#b9c0c6", width = 1.5), ...)
+    corner <- function(x, y, text, xanchor) list(
+      x = x, y = y, text = text, xanchor = xanchor, showarrow = FALSE,
+      font = list(size = 12, color = "#8a939b"))
+    p %>%
+      layout(xaxis = axis("Economic: Left (0) - Right (10)"),
+             yaxis = axis("Cultural: GAL (0) - TAN (10)"),
+             shapes = list(middle(x0 = 5, x1 = 5, y0 = 0, y1 = 10),
+                           middle(x0 = 0, x1 = 10, y0 = 5, y1 = 5)),
+             annotations = list(corner(0, 10.2, "Left, TAN", "left"),
+                                corner(10, 10.2, "Right, TAN", "right"),
+                                corner(0, 0.1, "Left, GAL", "left"),
+                                corner(10, 0.1, "Right, GAL", "right")),
+             font = list(color = text_colour),
+             hoverlabel = list(align = "left", bgcolor = "#ffffff",
+                               font = list(color = text_colour)),
+             legend = list(orientation = "h", x = 0, y = 1.08, itemsizing = "constant"),
+             margin = list(t = 20)) %>%
+      config(displayModeBar = FALSE)
   })
 
   output$groups_plot <- renderPlot({
     ggplot(group_stats, aes(x = index, y = group)) +
       geom_vline(xintercept = baseline$index, linetype = "dashed", colour = "grey50") +
       geom_errorbar(aes(xmin = lo, xmax = hi), width = 0.25, colour = "grey30") +
-      geom_point(size = 3.5, colour = "#d62728") +
+      geom_point(size = 3.5, colour = voter_colour) +
       facet_grid(dimension ~ ., scales = "free_y", space = "free_y") +
       labs(x = "Polarization index (95% CI)", y = NULL) +
-      theme_minimal(base_size = 14)
+      theme_app()
   })
 
   output$diff_table <- renderTable(diff_table, digits = 2)
+
+  output$province_map <- renderPlotly(province_map())
 
   output$province_plot <- renderPlot({
     ggplot(province_stats, aes(x = index, y = label)) +
       geom_vline(xintercept = baseline$index, linetype = "dashed", colour = "grey50") +
       geom_errorbar(aes(xmin = lo, xmax = hi), width = 0.3, colour = "grey30") +
-      geom_point(size = 3.5, colour = "#d62728") +
+      geom_point(size = 3.5, colour = voter_colour) +
       labs(x = "Polarization index (95% CI)", y = NULL) +
-      theme_minimal(base_size = 14)
+      theme_app()
   })
 }
 

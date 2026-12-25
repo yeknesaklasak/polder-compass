@@ -25,8 +25,9 @@ The app has three tabs:
 - **Group differences:** the polarization index with its 95% confidence interval for
   every education, age and gender group, and a table that tests three differences
   (low vs high education, 60+ vs 15-29, men vs women).
-- **Provinces:** the polarization index with its 95% confidence interval for the
-  12 provinces (all respondents; the sidebar filters are not used here).
+- **Provinces:** a map of the polarization index in the 12 provinces, and a chart with
+  the 95% confidence intervals (all respondents; the sidebar filters are not used here).
+  Provinces with fewer than 60 respondents have a dashed border on the map.
 
 Individual project, Semester 3 Data Dynamics (Data Science), NHL Stenden University of Applied Sciences, Emmen. Author: Ener Koray.
 
@@ -38,6 +39,7 @@ Individual project, Semester 3 Data Dynamics (Data Science), NHL Stenden Univers
 | `prepare_data.R` | First analysis step: party averages for all Dutch voters, a static compass plot (voter dot linked to expert triangle), and the correlation between voter positions and expert positions. |
 | `compare_countries.R` | The polarization index for all 30 ESS Round 11 countries, with the same scores as the app, ranked from lowest to highest. |
 | `explore.R` | First look at the raw data: file names, party codes, answer counts, check that CHES country code 10 is the Netherlands. |
+| `geo/provincie_2023.geojson` | Borders of the 12 provinces for the map (included in this repository). |
 | `polder-compass.Rproj` | RStudio project file. Opening it sets the working directory to this folder. |
 | `data/` | Put the downloaded data here (see below). The data is **not** in this repository. |
 
@@ -69,6 +71,8 @@ polder-compass/
 ├── explore.R
 ├── polder-compass.Rproj
 ├── README.md
+├── geo/
+│   └── provincie_2023.geojson
 └── data/
     ├── README.txt
     ├── ESS11e04_2.sav
@@ -86,7 +90,7 @@ the numbers can be a little different.
 You need R (tested with R 4.6.1) and, if you like, RStudio. Install the packages once:
 
 ```r
-install.packages(c("shiny", "tidyverse", "haven", "plotly"))
+install.packages(c("shiny", "bslib", "tidyverse", "haven", "plotly", "jsonlite"))
 ```
 
 Tested with shiny 1.14.0, tidyverse 2.0.0, haven 2.5.5 and plotly 4.12.1.
@@ -153,5 +157,6 @@ Answers coded as refusal, don't know or no answer are read as missing (`NA`).
 ## Data sources
 
 - European Social Survey European Research Infrastructure (ESS ERIC). (2026). ESS11 – integrated file, edition 4.2 [Data set]. Sikt – Norwegian Agency for Shared Services in Education and Research. https://doi.org/10.21338/ess11e04_2
+- Province borders: Centraal Bureau voor de Statistiek (CBS) & Kadaster. *CBS Gebiedsindelingen 2023*, via PDOK, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Simplified version from [cartomap/nl](https://github.com/cartomap/nl); in the app Fryslân is shown as Friesland.
 - Dalton, R. J. (2008). The quantity and the quality of party systems: Party system polarization, its measurement, and its consequences. *Comparative Political Studies, 41*(7), 899–920. https://doi.org/10.1177/0010414008315860
 - Rovny, J., Bakker, R., Hooghe, L., Jolly, S., Marks, G., Polk, J., Steenbergen, M., & Vachudova, M. A. (2025). The 2024 Chapel Hill Expert Survey on political party positioning in Europe: Twenty-five years of party positional data. *Electoral Studies, 97*. https://doi.org/10.1016/j.electstud.2025.102981
