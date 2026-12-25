@@ -19,7 +19,7 @@ for all Dutch respondents, and the Dalton index of the parties on the compass
 (for the expert positions and for the voter averages).
 When a selection has fewer than 30 respondents the app shows a warning.
 
-The app has three tabs:
+The app has four tabs:
 
 - **Compass:** the party compass described above.
 - **Group differences:** the polarization index with its 95% confidence interval for
@@ -28,6 +28,9 @@ The app has three tabs:
 - **Provinces:** a map of the polarization index in the 12 provinces, and a chart with
   the 95% confidence intervals (all respondents; the sidebar filters are not used here).
   Provinces with fewer than 60 respondents have a dashed border on the map.
+- **Countries:** the same index for all 30 countries in ESS Round 11, with 95% confidence
+  intervals, for both axes together or for one axis. It also shows how certain the place
+  of the Netherlands in the ranking is.
 
 Individual project, Semester 3 Data Dynamics (Data Science), NHL Stenden University of Applied Sciences, Emmen. Author: Ener Koray.
 
@@ -148,6 +151,10 @@ Answers coded as refusal, don't know or no answer are read as missing (`NA`).
   difference does not include 0. The bootstrap does not use the ESS design variables
   (PSU, stratum), so the intervals are probably a little too narrow. The random seed
   is fixed (2026), so the numbers are the same every time.
+- **Country comparison:** the same scores and weights for every country. The place of the
+  Netherlands is computed again in each of the 1,000 bootstrap rounds; the middle 95% of
+  these places is shown in the app. The index can go from 0 (everyone has the same
+  opinion) to √50 ≈ 7.1 (half of the people at each opposite end of both axes).
 - **Dalton index** (Dalton 2008) = 10 × √( Σ sᵢ × ((pᵢ − p̄) / 5)² ), where pᵢ is the
   position of party i, sᵢ its share of the weighted voters in the selection and p̄ the
   share-weighted mean position. 0 = all parties at the same place, 10 = half of the

@@ -22,17 +22,23 @@ ess <- read_sav(ess_file, col_select = c(cntry, prtvtinl, gincdif, freehms,
                                          agea, gndr, eisced, region))
 ches <- read_csv(ches_file, show_col_types = FALSE)
 
-nl <- ess %>%
-  filter(cntry == "NL") %>%
+# Scores for all respondents, so every country is measured in the same way
+ess <- ess %>%
   mutate(
+    country = as.character(as_factor(cntry)),
     econ  = to10(gincdif, 1, 5),                 # 0 = left, 10 = right
     cult  = rowMeans(cbind(
       to10(freehms, 1, 5),                       # high = TAN
       10 - as.numeric(imwbcnt),                  # reversed: high = restrictive
       10 - as.numeric(imbgeco)
     ), na.rm = TRUE),
+    w     = as.numeric(pspwght)                  # ESS post-stratification weight
+  )
+
+nl <- ess %>%
+  filter(cntry == "NL") %>%
+  mutate(
     party = as.numeric(prtvtinl),
-    w     = as.numeric(pspwght),                 # ESS post-stratification weight
     age_group = cut(as.numeric(agea), breaks = c(14, 29, 44, 59, Inf),
                     labels = c("15-29", "30-44", "45-59", "60+")),
     gender = case_when(as.numeric(gndr) == 1 ~ "Male",
@@ -171,6 +177,49 @@ province_stats <- nl %>%
          label = paste0(province, " (n = ", n, ")"),
          label = fct_reorder(label, index))
 
+# ---------- Comparison with the other ESS countries ----------
+# Bootstrap of the index and of the spread on each axis for one country
+boot_spreads <- function(d, B = 1000) {
+  n <- nrow(d)
+  draws <- replicate(B, {
+    i  <- sample.int(n, n, replace = TRUE)
+    se <- wsd(d$econ[i], d$w[i]); sc <- wsd(d$cult[i], d$w[i])
+    c(index = sqrt(se^2 + sc^2), econ = se, cult = sc)
+  })
+  as_tibble(t(draws))
+}
+
+set.seed(2026)                                   # Netherlands first: same CI as in the sidebar
+country_boot <- ess %>%
+  arrange(country != "Netherlands", country) %>%
+  mutate(country = fct_inorder(country)) %>%
+  nest(data = -country) %>%
+  mutate(n = map_int(data, nrow),
+         value = map(data, ~ as_tibble(polar(.x)[c("index", "econ", "cult")])),
+         boots = map(data, boot_spreads)) %>%
+  select(-data)
+
+# One row per country for "index", "econ" or "cult"
+country_table <- function(measure) {
+  country_boot %>%
+    transmute(country = as.character(country), n,
+              value = map_dbl(value, measure),
+              lo = map_dbl(boots, ~ quantile(.x[[measure]], 0.025)),
+              hi = map_dbl(boots, ~ quantile(.x[[measure]], 0.975)),
+              rank = rank(value))
+}
+# The rank of the Netherlands in every bootstrap round: how sure is the ranking?
+nl_rank <- function(measure) {
+  all <- sapply(country_boot$boots, function(b) b[[measure]])  # rows = rounds, columns = countries
+  ranks <- rowSums(all < all[, 1]) + 1                         # column 1 = Netherlands
+  round(quantile(ranks, c(0.025, 0.975)))
+}
+nl_row <- function(measure) country_stats[[measure]] %>% filter(country == "Netherlands")
+measures <- c("Polarization index (both axes)" = "index",
+              "Economic axis" = "econ", "Cultural axis" = "cult")
+country_stats <- map(set_names(measures), country_table)
+nl_ranks      <- map(set_names(measures), nl_rank)
+
 # ---------- Province map ----------
 # Borders: CBS / PDOK 2023, simplified by cartomap (see README)
 province_geo <- jsonlite::fromJSON("geo/provincie_2023.geojson",
@@ -291,6 +340,14 @@ ui <- page_sidebar(
       plotOutput("province_plot", height = "480px"),
       helpText("All respondents per province (filters are not applied here). ",
                "Provinces with few respondents have wide intervals, so read the ranking with care.")
+    ),
+    nav_panel("Countries",
+      radioButtons("measure", "What to compare", measures, inline = TRUE),
+      uiOutput("country_text"),
+      plotOutput("country_plot", height = "720px"),
+      helpText("All respondents per country, ESS Round 11 (filters are not applied here). ",
+               "Dot = value of the country, line = 95% confidence interval (1,000 bootstrap samples). ",
+               "Dashed line = the Netherlands. Countries with overlapping lines can change places.")
     )
   )
 )
@@ -362,7 +419,9 @@ server <- function(input, output, session) {
       div(class = "mt-3",
         stats_block("All Dutch respondents", fmt(baseline$index), ci_text(baseline_boot),
           div("Economic spread: ", fmt(baseline$econ)),
-          div("Cultural spread: ", fmt(baseline$cult))))
+          div("Cultural spread: ", fmt(baseline$cult)),
+          div("Rank: ", nl_row("index")$rank, " of ", nrow(country_boot),
+              " countries (1 = least polarized)")))
     )
   })
 
@@ -432,6 +491,32 @@ server <- function(input, output, session) {
   output$diff_table <- renderTable(diff_table, digits = 2)
 
   output$province_map <- renderPlotly(province_map())
+
+  output$country_text <- renderUI({
+    r <- nl_ranks[[input$measure]]
+    # Highest possible value: half of the people at each end of the scale(s)
+    top <- if (input$measure == "index") "7.1" else "5"
+    p(strong("The Netherlands is number ", nl_row(input$measure)$rank, " of ",
+             nrow(country_boot), " (1 = least polarized)."),
+      sprintf("Because this is a sample, its place could be between %.0f and %.0f.", r[1], r[2]),
+      sprintf("Scale: 0 = everyone has the same opinion, %s = half of the people at each opposite end.", top))
+  })
+
+  output$country_plot <- renderPlot({
+    d <- country_stats[[input$measure]] %>%
+      mutate(country = fct_reorder(country, -value),
+             is_nl = country == "Netherlands")
+    ggplot(d, aes(x = value, y = country, colour = is_nl)) +
+      geom_vline(xintercept = d$value[d$is_nl], linetype = "dashed", colour = "grey50") +
+      geom_errorbar(aes(xmin = lo, xmax = hi), width = 0.3) +
+      geom_point(aes(size = is_nl)) +
+      geom_text(data = filter(d, is_nl), aes(x = hi, label = sprintf("%.2f", value)),
+                hjust = -0.3, size = 5, fontface = "bold") +
+      scale_colour_manual(values = c(`FALSE` = expert_colour, `TRUE` = voter_colour), guide = "none") +
+      scale_size_manual(values = c(`FALSE` = 2.8, `TRUE` = 4.5), guide = "none") +
+      labs(x = paste0(names(measures)[measures == input$measure], ", 95% CI"), y = NULL) +
+      theme_app()
+  })
 
   output$province_plot <- renderPlot({
     ggplot(province_stats, aes(x = index, y = label)) +
