@@ -1,0 +1,22 @@
+# Raw data and codebooks are not shared in this repository.
+# Download them yourself (see README.md) and put them in data/.
+data/*
+!data/README.txt
+*.sav
+*.dta
+*.por
+*.zsav
+
+# R and RStudio files
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+Rplots.pdf
+
+# macOS
+.DS_Store
+
+# Personal notes and old versions
+app_v1_backup.R
+sunum_ozeti*.md

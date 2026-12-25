@@ -14,8 +14,19 @@ For every party the app shows two points:
 In the sidebar you can filter the voters by education level, age group and gender,
 set the minimum number of voters a party needs to be shown (10 to 60, default 25),
 and switch the expert triangles on or off. The sidebar also shows a polarization
-index for the selected group next to the value for all Dutch respondents.
+index for the selected group, with its 95% confidence interval, next to the value
+for all Dutch respondents, and the Dalton index of the parties on the compass
+(for the expert positions and for the voter averages).
 When a selection has fewer than 30 respondents the app shows a warning.
+
+The app has three tabs:
+
+- **Compass:** the party compass described above.
+- **Group differences:** the polarization index with its 95% confidence interval for
+  every education, age and gender group, and a table that tests three differences
+  (low vs high education, 60+ vs 15-29, men vs women).
+- **Provinces:** the polarization index with its 95% confidence interval for the
+  12 provinces (all respondents; the sidebar filters are not used here).
 
 Individual project, Semester 3 Data Dynamics (Data Science), NHL Stenden University of Applied Sciences, Emmen. Author: Ener Koray.
 
@@ -25,7 +36,8 @@ Individual project, Semester 3 Data Dynamics (Data Science), NHL Stenden Univers
 |---|---|
 | `app.R` | The Shiny app. It reads the data, builds the scores at startup and draws the interactive compass (plotly). |
 | `prepare_data.R` | First analysis step: party averages for all Dutch voters, a static compass plot (voter dot linked to expert triangle), and the correlation between voter positions and expert positions. |
-| `explore.R` | First look at the raw data: file names, party codes, answer counts, check that CHES country code 10 is the Netherlands. (Comments are in Turkish.) |
+| `compare_countries.R` | The polarization index for all 30 ESS Round 11 countries, with the same scores as the app, ranked from lowest to highest. |
+| `explore.R` | First look at the raw data: file names, party codes, answer counts, check that CHES country code 10 is the Netherlands. |
 | `polder-compass.Rproj` | RStudio project file. Opening it sets the working directory to this folder. |
 | `data/` | Put the downloaded data here (see below). The data is **not** in this repository. |
 
@@ -53,6 +65,7 @@ The raw data is not shared in this repository. Download these two files and put 
 polder-compass/
 ├── app.R
 ├── prepare_data.R
+├── compare_countries.R
 ├── explore.R
 ├── polder-compass.Rproj
 ├── README.md
@@ -98,8 +111,9 @@ Tested with shiny 1.14.0, tidyverse 2.0.0, haven 2.5.5 and plotly 4.12.1.
    shiny::runApp()
    ```
 
-   The app does its own data preparation when it starts (it reads only the 10 ESS
-   columns it needs), so it does not need any output from `prepare_data.R`.
+   The app does its own data preparation when it starts (it reads only the 11 ESS
+   columns it needs and computes the bootstrap intervals, a few seconds), so it does
+   not need any output from `prepare_data.R`.
 
 ## How the scores are made
 
@@ -122,8 +136,22 @@ Answers coded as refusal, don't know or no answer are read as missing (`NA`).
   standard deviation of the respondents' scores in the selected group.
 - **Filters:** education from `eisced` (Low = ES-ISCED 1–2, Medium = 3–5, High = 6–7),
   age group from `agea` (15–29, 30–44, 45–59, 60+), gender from `gndr`.
+- **Province:** `region` (NUTS 2, the 12 Dutch provinces).
+- **95% confidence interval:** bootstrap. The respondents of a group are drawn again
+  with replacement, the index is computed again, 1,000 times (500 times for the
+  sidebar, so it stays fast). The 2.5% and 97.5% quantiles are the interval. A
+  difference between two groups is called significant when the 95% interval of the
+  difference does not include 0. The bootstrap does not use the ESS design variables
+  (PSU, stratum), so the intervals are probably a little too narrow. The random seed
+  is fixed (2026), so the numbers are the same every time.
+- **Dalton index** (Dalton 2008) = 10 × √( Σ sᵢ × ((pᵢ − p̄) / 5)² ), where pᵢ is the
+  position of party i, sᵢ its share of the weighted voters in the selection and p̄ the
+  share-weighted mean position. 0 = all parties at the same place, 10 = half of the
+  parties at each end. It is computed for the parties on the compass that have a CHES
+  position, once with the expert positions and once with the voter averages.
 
 ## Data sources
 
 - European Social Survey European Research Infrastructure (ESS ERIC). (2026). ESS11 – integrated file, edition 4.2 [Data set]. Sikt – Norwegian Agency for Shared Services in Education and Research. https://doi.org/10.21338/ess11e04_2
+- Dalton, R. J. (2008). The quantity and the quality of party systems: Party system polarization, its measurement, and its consequences. *Comparative Political Studies, 41*(7), 899–920. https://doi.org/10.1177/0010414008315860
 - Rovny, J., Bakker, R., Hooghe, L., Jolly, S., Marks, G., Polk, J., Steenbergen, M., & Vachudova, M. A. (2025). The 2024 Chapel Hill Expert Survey on political party positioning in Europe: Twenty-five years of party positional data. *Electoral Studies, 97*. https://doi.org/10.1016/j.electstud.2025.102981
