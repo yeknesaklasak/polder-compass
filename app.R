@@ -220,6 +220,34 @@ measures <- c("Polarization index (both axes)" = "index",
 country_stats <- map(set_names(measures), country_table)
 nl_ranks      <- map(set_names(measures), nl_rank)
 
+# ---------- Results over time ----------
+# Made once by prepare_trend.R from all ESS rounds (the raw file is 1.8 GB)
+trend         <- read_csv("results/trend.csv", show_col_types = FALSE)
+trend_slope   <- read_csv("results/trend_slope.csv", show_col_types = FALSE)
+trend_gender  <- read_csv("results/trend_gender.csv", show_col_types = FALSE)
+trend_rank    <- read_csv("results/trend_rank.csv", show_col_types = FALSE)
+econ_check    <- read_csv("results/economic_check.csv", show_col_types = FALSE)
+
+country_look <- tribble(
+  ~country,      ~colour,      ~symbol,
+  "Belgium",     "#2a78d6",    "square",
+  "Germany",     "#1baf7a",    "diamond",
+  "France",      "#eda100",    "triangle-up",
+  "Sweden",      "#4a3aa7",    "triangle-down",
+  "Netherlands", voter_colour, "circle"          # last = drawn on top
+)
+
+# Warning for the economic axis, with the result of the check on six questions
+econ_note <- function() {
+  six <- econ_check %>% filter(questions == "six")
+  div(class = "alert alert-warning small py-2",
+      strong("Read the economic axis with care: "),
+      "it uses one question, about income differences. ESS Rounds 4 and 8 asked five more economic ",
+      paste0("questions. With all six the Netherlands was number ",
+             paste0(six$nl_rank, " of ", six$countries, " (Round ", six$round, ")", collapse = " and "),
+             ", so much less polarized than with one question."))
+}
+
 # ---------- Province map ----------
 # Borders: CBS / PDOK 2023, simplified by cartomap (see README)
 province_geo <- jsonlite::fromJSON("geo/provincie_2023.geojson",
@@ -348,6 +376,20 @@ ui <- page_sidebar(
       helpText("All respondents per country, ESS Round 11 (filters are not applied here). ",
                "Dot = value of the country, line = 95% confidence interval (1,000 bootstrap samples). ",
                "Dashed line = the Netherlands. Countries with overlapping lines can change places.")
+    ),
+    nav_panel("Over time",
+      radioButtons("trend_measure", "What to compare", measures, inline = TRUE),
+      uiOutput("trend_text"),
+      plotlyOutput("trend_plot", height = "460px"),
+      helpText("ESS Rounds 1 to 11. Every round is a new sample of different people. ",
+               "Red band = 95% confidence interval for the Netherlands. Open markers = people filled in the ",
+               "questionnaire without an interviewer (Germany and Sweden in 2020), so compare these points with care. ",
+               "The vertical axis does not start at 0."),
+      h5("Men and women in the Netherlands"),
+      plotOutput("trend_gender_plot", height = "280px"),
+      helpText("Polarization index of men minus women, with 95% confidence interval. ",
+               "Above 0 = the opinions of men are further apart. ",
+               "The interval stays above 0 in ", sum(trend_gender$lo > 0), " of ", nrow(trend_gender), " rounds.")
     )
   )
 )
@@ -499,7 +541,63 @@ server <- function(input, output, session) {
     p(strong("The Netherlands is number ", nl_row(input$measure)$rank, " of ",
              nrow(country_boot), " (1 = least polarized)."),
       sprintf("Because this is a sample, its place could be between %.0f and %.0f.", r[1], r[2]),
-      sprintf("Scale: 0 = everyone has the same opinion, %s = half of the people at each opposite end.", top))
+      sprintf("Scale: 0 = everyone has the same opinion, %s = half of the people at each opposite end.", top)) %>%
+      tagList(if (input$measure == "econ") econ_note())
+  })
+
+  output$trend_text <- renderUI({
+    s <- trend_slope %>% filter(measure == input$trend_measure)
+    direction <- if (s$hi < 0) "went down" else if (s$lo > 0) "went up" else "did not clearly change"
+    tagList(
+      p(strong("Dutch polarization ", direction, " between 2002 and 2023: "),
+        sprintf("%+.2f per 10 years (95%% CI %+.2f to %+.2f).", s$change_per_10_years, s$lo, s$hi),
+        if (input$trend_measure == "cult")
+          sprintf("In %d of %d rounds the Netherlands was the least polarized country of all on this axis.",
+                  sum(trend_rank$cult == 1), nrow(trend_rank))),
+      if (input$trend_measure == "econ") econ_note())
+  })
+
+  output$trend_plot <- renderPlotly({
+    d <- trend %>% filter(measure == input$trend_measure)
+    nl_line <- d %>% filter(country == "Netherlands")
+    p <- plot_ly() %>%
+      add_ribbons(data = nl_line, x = ~year, ymin = ~lo, ymax = ~hi, fillcolor = "rgba(192,57,43,0.15)",
+                  line = list(width = 0), hoverinfo = "skip", showlegend = FALSE)
+    for (i in seq_len(nrow(country_look))) {
+      look  <- country_look[i, ]
+      one   <- d %>% filter(country == look$country)
+      is_nl <- look$country == "Netherlands"
+      p <- p %>% add_trace(
+        data = one, x = ~year, y = ~value, name = look$country,
+        type = "scatter", mode = "lines+markers",
+        line = list(color = look$colour, width = if (is_nl) 3.5 else 1.5),
+        marker = list(color = ifelse(one$self_completion, "#ffffff", look$colour), size = if (is_nl) 9 else 7,
+                      symbol = look$symbol, line = list(color = look$colour, width = 1.5)),
+        text = ~sprintf("<b>%s</b>, %d (Round %d)<br>Value: %.2f<br>95%% CI: %.2f-%.2f<br>Respondents: %d%s",
+                        country, year, round, value, lo, hi, n,
+                        ifelse(self_completion, "<br>Without interviewer", "")),
+        hoverinfo = "text")
+    }
+    p %>%
+      layout(xaxis = list(title = "", tickvals = unique(d$year), gridcolor = "#ffffff", fixedrange = TRUE),
+             yaxis = list(title = names(measures)[measures == input$trend_measure],
+                          gridcolor = "#eef0f2", fixedrange = TRUE),
+             font = list(color = text_colour),
+             hoverlabel = list(align = "left", bgcolor = "#ffffff", font = list(color = text_colour)),
+             legend = list(orientation = "h", x = 0, y = 1.12, traceorder = "reversed"),
+             margin = list(t = 20)) %>%
+      config(displayModeBar = FALSE)
+  })
+
+  output$trend_gender_plot <- renderPlot({
+    ggplot(trend_gender, aes(x = factor(year), y = gap)) +
+      geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") +
+      geom_errorbar(aes(ymin = lo, ymax = hi), width = 0.2, colour = "grey30") +
+      geom_point(size = 3.5, colour = voter_colour) +
+      labs(x = NULL, y = "Men minus women") +
+      theme_app() +
+      theme(panel.grid.major.y = element_line(colour = "#eef0f2"),
+            panel.grid.major.x = element_blank())
   })
 
   output$country_plot <- renderPlot({

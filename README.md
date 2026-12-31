@@ -19,7 +19,7 @@ for all Dutch respondents, and the Dalton index of the parties on the compass
 (for the expert positions and for the voter averages).
 When a selection has fewer than 30 respondents the app shows a warning.
 
-The app has four tabs:
+The app has five tabs:
 
 - **Compass:** the party compass described above.
 - **Group differences:** the polarization index with its 95% confidence interval for
@@ -31,6 +31,9 @@ The app has four tabs:
 - **Countries:** the same index for all 30 countries in ESS Round 11, with 95% confidence
   intervals, for both axes together or for one axis. It also shows how certain the place
   of the Netherlands in the ranking is.
+- **Over time:** the index in ESS Rounds 1 to 11 (2002-2023) for the Netherlands, Belgium,
+  Germany, France and Sweden, the average change per 10 years, and the difference between
+  Dutch men and women in every round.
 
 Individual project, Semester 3 Data Dynamics (Data Science), NHL Stenden University of Applied Sciences, Emmen. Author: Ener Koray.
 
@@ -41,6 +44,8 @@ Individual project, Semester 3 Data Dynamics (Data Science), NHL Stenden Univers
 | `app.R` | The Shiny app. It reads the data, builds the scores at startup and draws the interactive compass (plotly). |
 | `prepare_data.R` | First analysis step: party averages for all Dutch voters, a static compass plot (voter dot linked to expert triangle), and the correlation between voter positions and expert positions. |
 | `compare_countries.R` | The polarization index for all 30 ESS Round 11 countries, with the same scores as the app, ranked from lowest to highest. |
+| `prepare_trend.R` | Analyses all ESS rounds once and saves small result tables in `results/`. Only needed if you want to make the tables again. |
+| `results/` | The result tables for the *Over time* tab (included in this repository, no raw data). |
 | `explore.R` | First look at the raw data: file names, party codes, answer counts, check that CHES country code 10 is the Netherlands. |
 | `geo/provincie_2023.geojson` | Borders of the 12 provinces for the map (included in this repository). |
 | `polder-compass.Rproj` | RStudio project file. Opening it sets the working directory to this folder. |
@@ -64,6 +69,13 @@ The raw data is not shared in this repository. Download these two files and put 
 - File used in this project: `CHES 2024 Final v2.csv`.
 - Optional: the codebook (`CHES 2024 Codebook.pdf`) explains the variables `lrecon` and `galtan`.
 
+### 3. All ESS rounds (only for `prepare_trend.R`)
+
+- Where: the *Datafile Builder (Wizard)* in the ESS Data Portal, <https://ess.sikt.no/>.
+- What: all countries, all rounds, SPSS format. The download is called `Datafile.zip`.
+- Put the zip file, without opening it, in `data/all_rounds/`. The app does not need this file.
+- Round 11 in this file is edition 4.3. Compared with edition 4.2 only the weights of Iceland are different.
+
 ### Folder layout
 
 ```
@@ -71,11 +83,13 @@ polder-compass/
 ├── app.R
 ├── prepare_data.R
 ├── compare_countries.R
+├── prepare_trend.R
 ├── explore.R
 ├── polder-compass.Rproj
 ├── README.md
 ├── geo/
 │   └── provincie_2023.geojson
+├── results/
 └── data/
     ├── README.txt
     ├── ESS11e04_2.sav
@@ -155,6 +169,13 @@ Answers coded as refusal, don't know or no answer are read as missing (`NA`).
   Netherlands is computed again in each of the 1,000 bootstrap rounds; the middle 95% of
   these places is shown in the app. The index can go from 0 (everyone has the same
   opinion) to √50 ≈ 7.1 (half of the people at each opposite end of both axes).
+- **Over time:** every ESS round is a new sample of different people, so each round is
+  analysed separately with the same four questions and answer scales. The change per 10
+  years is a straight line through the 11 Dutch values; its interval comes from the bootstrap.
+- **Check of the economic axis:** Rounds 4 and 8 have five more economic questions
+  (`dfincac`, `smdfslv`, `gvslvol`, `gvslvue`, `sbstrec`). With these six questions together the
+  Netherlands moves from place 25 to 7 (of 29, Round 4) and from 21 to 8 (of 23, Round 8), so the
+  high economic value of the Netherlands depends mostly on the question about income differences.
 - **Dalton index** (Dalton 2008) = 10 × √( Σ sᵢ × ((pᵢ − p̄) / 5)² ), where pᵢ is the
   position of party i, sᵢ its share of the weighted voters in the selection and p̄ the
   share-weighted mean position. 0 = all parties at the same place, 10 = half of the
