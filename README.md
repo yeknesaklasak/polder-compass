@@ -1,5 +1,7 @@
 # Polder Compass
 
+[![CI](https://github.com/yeknesaklasak/polder-compass/actions/workflows/ci.yml/badge.svg)](https://github.com/yeknesaklasak/polder-compass/actions/workflows/ci.yml)
+
 Polder Compass is an R Shiny app about political polarization in the Netherlands.
 It places Dutch parties on a two-axis compass:
 
@@ -46,6 +48,8 @@ Individual project, Semester 3 Data Dynamics (Data Science), NHL Stenden Univers
 | `compare_countries.R` | The polarization index for all 30 ESS Round 11 countries, with the same scores as the app, ranked from lowest to highest. |
 | `prepare_trend.R` | Analyses all ESS rounds once and saves small result tables in `results/`. Only needed if you want to make the tables again. |
 | `results/` | The result tables for the *Over time* tab (included in this repository, no raw data). |
+| `tests/` | Automatic tests. They use a small, invented data set, so they also work without the real data. |
+| `.github/workflows/ci.yml` | Runs the tests on GitHub after every push (CI). |
 | `explore.R` | First look at the raw data: file names, party codes, answer counts, check that CHES country code 10 is the Netherlands. |
 | `geo/provincie_2023.geojson` | Borders of the 12 provinces for the map (included in this repository). |
 | `polder-compass.Rproj` | RStudio project file. Opening it sets the working directory to this folder. |
@@ -90,6 +94,9 @@ polder-compass/
 ├── geo/
 │   └── provincie_2023.geojson
 ├── results/
+├── tests/
+│   ├── make_test_data.R
+│   └── run_tests.R
 └── data/
     ├── README.txt
     ├── ESS11e04_2.sav
@@ -135,6 +142,23 @@ Tested with shiny 1.14.0, tidyverse 2.0.0, haven 2.5.5 and plotly 4.12.1.
    The app does its own data preparation when it starts (it reads only the 11 ESS
    columns it needs and computes the bootstrap intervals, a few seconds), so it does
    not need any output from `prepare_data.R`.
+
+## Tests
+
+```r
+install.packages("testthat")   # once
+```
+
+Then run this in the terminal, in the project folder:
+
+```
+Rscript tests/run_tests.R
+```
+
+The tests check the formulas with examples where the right answer is known, the saved tables
+in `results/`, every tab of the app and the two smaller analysis scripts. The real data is not
+in this repository, so the tests make a small data set with random answers in a temporary folder.
+GitHub runs the same tests after every push; the result is on the *Actions* page.
 
 ## How the scores are made
 
